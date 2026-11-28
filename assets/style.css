@@ -211,7 +211,15 @@ main>#notice:not([hidden]){margin-top:12px}
 #browseList>.resultsbar{
  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;
 }
-.resultsbar .pagination-top{margin:0;gap:12px;white-space:nowrap}
+ .pagination{flex-wrap:wrap;gap:12px}
+.resultsbar .pagination-top{margin:0;gap:8px;white-space:nowrap}
+.page-jump{display:inline-flex;align-items:center;gap:6px;margin:0;padding:0;white-space:nowrap}
+.page-jump label{display:inline;white-space:nowrap;font-size:12px;font-weight:400}
+.page-jump input{width:76px;padding:5px 6px;text-align:center;font-variant-numeric:tabular-nums}
+.pagination-top .page-jump input{padding:4px 6px}
+.page-jump button{padding:5px 10px}
+.page-jump input:disabled{opacity:.55}
+.page-jump input:invalid:not(:disabled){border-color:var(--repair-border)}
 .pagination-top button{padding:5px 10px}
 .pagination span{font-variant-numeric:tabular-nums;white-space:nowrap}
 .result-options{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
@@ -220,12 +228,12 @@ main>#notice:not([hidden]){margin-top:12px}
 #accessStatus .access-ready{color:#176b3a}
 html[data-theme="dark"] #accessStatus .access-error{color:#ff8c91}
 html[data-theme="dark"] #accessStatus .access-ready{color:#74d99a}
-@media(max-width:900px){
+@media(max-width:1050px){
  #browseList>.resultsbar{grid-template-columns:1fr auto}
  .resultsbar .pagination-top{justify-self:end}
  .result-options{grid-column:1/-1}
 }
-@media(max-width:500px){
+@media(max-width:600px){
  #browseList>.resultsbar{grid-template-columns:1fr}
  .resultsbar .pagination-top{justify-self:center}
  .result-options{justify-content:space-between}

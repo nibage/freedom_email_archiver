@@ -63,7 +63,12 @@ const makeRecord=i=>{
   const loadStats=await page.evaluate(()=>archiveLoadStats);
   assert.equal(loadStats.manifest,1);assert.equal(loadStats.metadata,manifest.segments.length);
   assert(loadStats.peak>1&&loadStats.peak<=12,'Bounded parallel metadata loads: '+JSON.stringify(loadStats));
-  await page.click('#nextTop');await page.waitForFunction(()=>document.getElementById('pageInfo').textContent==='2 / 719');
+  await page.fill('#pageTargetTop','719');await page.click('#pageGoTop');
+  await page.waitForFunction(()=>document.getElementById('pageInfo').textContent==='719 / 719');
+  assert.equal(await page.locator('.subject').count(),39);
+  assert.equal(await page.locator('#pageTarget').inputValue(),'719');
+  await page.fill('#pageTarget','2');await page.locator('#pageTarget').press('Enter');
+  await page.waitForFunction(()=>document.getElementById('pageInfo').textContent==='2 / 719');
   const previousRows=await page.locator('.subject').allTextContents();
   assert.equal(previousRows.length,50);assert.equal(previousRows[0],firstOnSecondPage.subject);
   await page.evaluate(()=>sessionStorage.setItem('hold-test-metadata','yes'));
@@ -84,6 +89,8 @@ const makeRecord=i=>{
   assert.equal(await page.locator('#pageInfo').textContent(),'2 / 719');
   assert.equal(await page.locator('#query').isDisabled(),true);
   assert.equal(await page.locator('#nextTop').isDisabled(),true);
+  assert.equal(await page.locator('#pageTargetTop').isDisabled(),true);
+  assert.equal(await page.locator('#pageGo').isDisabled(),true);
   await page.waitForFunction(()=>archiveLoadStats.metadata>0);
   await page.evaluate(()=>releaseTestMetadata());
   await page.waitForFunction(n=>window.ArchiveUI?.records.size===n&&!ArchiveUI.restoring,total);
@@ -91,6 +98,8 @@ const makeRecord=i=>{
   assert.equal(await page.locator('#pageInfo').textContent(),'2 / 719');
   assert.equal(await page.locator('#query').isDisabled(),false);
   assert.equal(await page.locator('#nextTop').isDisabled(),false);
+  assert.equal(await page.locator('#pageGoTop').isDisabled(),false);
+  assert.equal(await page.locator('#pageTarget').inputValue(),'2');
   assert.equal((await page.evaluate(()=>archiveLoadStats)).manifest,1);
   assert.equal((await page.evaluate(()=>archiveLoadStats)).metadata,manifest.segments.length);
   // Repeat a query that needs message text, not just metadata. All small

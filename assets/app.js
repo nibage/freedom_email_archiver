@@ -66,7 +66,7 @@ function saveReturnPosition(section='browse'){
 }
 function setBrowseLoading(loading){
  for(const id of BROWSE_INPUTS)$(id).disabled=loading;
- if(loading)for(const suffix of ['', 'Top']){$('prev'+suffix).disabled=true;$('next'+suffix).disabled=true;}
+ if(loading)for(const suffix of ['', 'Top']){for(const id of ['prev','next','pageTarget','pageGo'])$(id+suffix).disabled=true;}
 }
 function applySavedValues(saved){
  if(!saved?.values)return;
@@ -238,7 +238,7 @@ async function readCatalogView({persist=true}={}){
  if(root===selectedRoot&&revision===selectionVersion&&loadVersion===catalogLoadVersion)await loadRootAccounts(selectedRoot);
 }
 function metadataText(r){return C.fold([r.subject,r.from,r.to,r.cc,r.bcc].join(' '));}
-async function search({page=0}={}){if(!initialCatalogReady)return false;searching=true;const v=++queryVersion;const filters=readFilters();const terms=C.fold($('query').value).split(/\s+/).filter(Boolean);const acc=$('accountFilter').value,lab=$('labelFilter').value,from=$('dateFrom').value,to=$('dateTo').value,attach=$('attachmentFilter').value;const candidates=all.filter(r=>(!acc||r.account===acc)&&(!lab||r.labels.includes(lab))&&(!from||r.day&&r.day>=from)&&(!to||r.day&&r.day<=to)&&(!attach||(attach==='yes')===!!r.attachments.length));
+async function search({page=0}={}){if(!initialCatalogReady)return false;searching=true;for(const suffix of ['', 'Top']){$('pageTarget'+suffix).disabled=true;$('pageGo'+suffix).disabled=true;}const v=++queryVersion;const filters=readFilters();const terms=C.fold($('query').value).split(/\s+/).filter(Boolean);const acc=$('accountFilter').value,lab=$('labelFilter').value,from=$('dateFrom').value,to=$('dateTo').value,attach=$('attachmentFilter').value;const candidates=all.filter(r=>(!acc||r.account===acc)&&(!lab||r.labels.includes(lab))&&(!from||r.day&&r.day>=from)&&(!to||r.day&&r.day<=to)&&(!attach||(attach==='yes')===!!r.attachments.length));
  if(!terms.length){matches=candidates;currentPage=page;returnPreview=null;displayedFilters=filters;searching=false;setBrowseLoading(false);render();browseNotice(catalogWarning);return true;}const wanted=new Map(),found=new Set();for(const r of candidates){const key=r.account+'/'+r.id,meta=metadataText(r);if(terms.every(t=>meta.includes(t)))found.add(key);else wanted.set(key,meta);}
  if(!returnPreview)$('resultInfo').textContent='Searching local text indexes…';
  const unavailableSearch=new Set(),selectedRoot=root;
@@ -272,8 +272,16 @@ async function search({page=0}={}){if(!initialCatalogReady)return false;searchin
 }
 function render(){const size=+$('pageSize').value,matched=returnPreview?returnPreview.matched:matches.length,total=returnPreview?returnPreview.total:all.length,pages=Math.max(1,Math.ceil(matched/size));currentPage=Math.min(currentPage,pages-1);$('rows').replaceChildren();for(const r of returnPreview?returnPreview.rows:matches.slice(currentPage*size,(currentPage+1)*size)){const tr=document.createElement('tr');const tdDate=document.createElement('td');tdDate.className='date';tdDate.textContent=r.date?new Date(r.date).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'Unknown date';const tdAddr=document.createElement('td');tdAddr.textContent=r.from||'(Not specified)';const to=document.createElement('span');to.className='address';to.textContent='To: '+(r.to||'—');tdAddr.append(to);const tdSub=document.createElement('td');const a=document.createElement('a');a.className='subject';a.textContent=r.subject||'(No subject)';a.href='archived_emails/'+r.path.split('/').map(encodeURIComponent).join('/')+'?fromArchive=1&images='+($('autoImages').checked?'auto':'manual')+'&theme='+(document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light');a.target='_self';a.addEventListener('click',e=>{
  if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey)saveReturnPosition();
-});tdSub.append(a);for(const text of [r.account,...r.labels]){const s=document.createElement('span');s.className='badge';s.textContent=text;tdSub.append(s);}const tdAtt=document.createElement('td');tdAtt.textContent=(r.attachments.length?'⌕ '+r.attachments.length:'—')+(r.original?' · EML':'');tr.append(tdDate,tdAddr,tdSub,tdAtt);$('rows').append(tr);}$('empty').hidden=!!matched;$('resultInfo').textContent=matched.toLocaleString('en-GB')+' messages'+(matched!==total?' of '+total.toLocaleString('en-GB'):'')+(returnPreview?' · Refreshing catalog…':'');for(const suffix of ['', 'Top']){$('pageInfo'+suffix).textContent=(currentPage+1)+' / '+pages;$('prev'+suffix).disabled=!!returnPreview||currentPage===0;$('next'+suffix).disabled=!!returnPreview||currentPage>=pages-1;}}
+});tdSub.append(a);for(const text of [r.account,...r.labels]){const s=document.createElement('span');s.className='badge';s.textContent=text;tdSub.append(s);}const tdAtt=document.createElement('td');tdAtt.textContent=(r.attachments.length?'⌕ '+r.attachments.length:'—')+(r.original?' · EML':'');tr.append(tdDate,tdAddr,tdSub,tdAtt);$('rows').append(tr);}$('empty').hidden=!!matched;$('resultInfo').textContent=matched.toLocaleString('en-GB')+' messages'+(matched!==total?' of '+total.toLocaleString('en-GB'):'')+(returnPreview?' · Refreshing catalog…':'');for(const suffix of ['', 'Top']){$('pageInfo'+suffix).textContent=(currentPage+1)+' / '+pages;$('prev'+suffix).disabled=!!returnPreview||currentPage===0;$('next'+suffix).disabled=!!returnPreview||currentPage>=pages-1;const target=$('pageTarget'+suffix);target.max=String(pages);target.value=String(currentPage+1);target.disabled=$('pageGo'+suffix).disabled=!initialCatalogReady||!!returnPreview||searching||pages<=1;}}
 let timer;for(const id of ['query','accountFilter','labelFilter','dateFrom','dateTo','attachmentFilter'])$(id).addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>search().catch(showBrowseError),200);});window.addEventListener('archive-theme-change',render);$('pageSize').onchange=render;for(const suffix of ['', 'Top']){$('prev'+suffix).onclick=()=>{if(currentPage>0){currentPage--;render();window.scrollTo(0,0);}};$('next'+suffix).onclick=()=>{if(currentPage+1<Math.ceil(matches.length/+$('pageSize').value)){currentPage++;render();window.scrollTo(0,0);}};}$('reset').onclick=()=>{for(const id of ['query','accountFilter','labelFilter','dateFrom','dateTo','attachmentFilter'])$(id).value='';search().catch(showBrowseError);};
+for(const suffix of ['', 'Top']){
+ $('pageJump'+suffix).onsubmit=event=>{
+  event.preventDefault();
+  const target=$('pageTarget'+suffix),page=Number(target.value),pages=Math.max(1,Math.ceil(matches.length/+$('pageSize').value));
+  if(target.disabled||returnPreview||searching||!initialCatalogReady||!Number.isSafeInteger(page)||page<1||page>pages)return;
+  currentPage=page-1;render();window.scrollTo(0,0);
+ };
+}
 function tab(which){
  $('browse').hidden=which!=='browse';
  $('import').hidden=which!=='import';

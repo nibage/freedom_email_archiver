@@ -62,6 +62,18 @@ async function snapshot(dir,{messagesOnly=false}={}){
   assert.equal(await page.locator('#next').isDisabled(),true);
   await page.click('#prevTop');
   await page.waitForFunction(()=>document.getElementById('pageInfo').textContent==='1 / 2');
+  // Jump from either bar, reject out-of-range values and synchronize the fields.
+  await page.fill('#pageTargetTop','2');await page.click('#pageGoTop');
+  await page.waitForFunction(()=>window.scrollY===0&&document.getElementById('pageInfo').textContent==='2 / 2');
+  assert.equal(await page.locator('#pageTarget').inputValue(),'2');
+  assert.equal(await page.locator('#pageTargetTop').getAttribute('max'),'2');
+  await page.fill('#pageTargetTop','3');await page.click('#pageGoTop');
+  assert.equal(await page.locator('#pageTargetTop').evaluate(el=>el.validity.rangeOverflow),true);
+  assert.equal(await page.locator('#pageInfo').textContent(),'2 / 2');
+  await page.fill('#pageTarget','1');await page.locator('#pageTarget').press('Enter');
+  await page.waitForFunction(()=>window.scrollY===0&&document.getElementById('pageInfoTop').textContent==='1 / 2');
+  assert.equal(await page.locator('#pageTargetTop').inputValue(),'1');
+  console.log('PASS page jump via Go or Enter at both pagination bars, bounds and synchronization');
   // The example account must preserve pagination when returning from mail.
   await page.click('#nextTop');
   await page.waitForFunction(()=>document.getElementById('pageInfo').textContent==='2 / 2');
@@ -75,6 +87,8 @@ async function snapshot(dir,{messagesOnly=false}={}){
   await page.evaluate(()=>ArchiveUI.readCatalog());
   assert.equal(await page.locator('#pageInfoTop').textContent(),'2 / 2');
   await page.selectOption('#pageSize','50');
+  assert.equal(await page.locator('#pageTargetTop').isDisabled(),true);
+  assert.equal(await page.locator('#pageGo').isDisabled(),true);
   await page.setViewportSize(originalViewport);
   await page.click('#importTab');
   assert.equal(await page.locator('#browseTab').getAttribute('aria-pressed'),'false');
