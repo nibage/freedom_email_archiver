@@ -19,7 +19,7 @@ const LOAD_CONCURRENCY=12,PREVIEW_LIMIT=256*1024,SEARCH_CACHE_LIMIT=24*1024*1024
 const nestedViewer=/(?:^|\/)__email_archiver\/index\.html$/i.test(decodeURIComponent(location.pathname));
 const localUrl=p=>(nestedViewer?'../':'')+p;
 const returnKey='email-archive-return:'+location.pathname,imagesKey='email-archive-images:'+location.pathname;
-let remembered=null;
+let remembered=null,returnScrollApplied=false;
 try{
  const stored=sessionStorage.getItem(returnKey);
  if(stored){
@@ -93,13 +93,27 @@ function restorePreview(saved){
  render();
  // The cached page is provisional until the current index has been checked.
  // Paging/filtering is temporarily disabled, but visible emails can be opened.
- requestAnimationFrame(()=>{if(returnPreview===p)window.scrollTo(0,Math.max(0,Number(saved.scrollY)||0));});
+ // Restore once, immediately after the cached rows have been inserted.
+ // Never schedule another scroll to the old position when the refresh ends.
+ applyReturnScroll(saved);
+}
+function applyReturnScroll(saved){
+ if(!saved||returnScrollApplied)return;
+ returnScrollApplied=true;
+ window.scrollTo(0,Math.max(0,Number(saved.scrollY)||0));
 }
 function restoreReturnPosition(saved){
  if(!saved||remembered!==saved)return;
  remembered=null;
- const y=Math.max(0,Number(saved.scrollY)||0);
- requestAnimationFrame(()=>window.scrollTo(0,y));
+ applyReturnScroll(saved);
+}
+function renderVerifiedResults(nextMatches,page,filters){
+ // The user may already be scrolling the cached page. Replacing its rows
+ // must keep the current viewport, rather than the original return position.
+ const scroll=returnPreview?window.scrollY:null;
+ matches=nextMatches;currentPage=page;returnPreview=null;displayedFilters=filters;searching=false;
+ setBrowseLoading(false);render();
+ if(scroll!==null&&window.scrollY!==scroll)window.scrollTo(0,scroll);
 }
 window.addEventListener('pageshow',event=>{if(event.persisted){clearArchiveReturn();try{sessionStorage.removeItem(returnKey);}catch{}}});
 // All indexed data lives beneath archived_emails/ relative to this index.html.
@@ -239,7 +253,7 @@ async function readCatalogView({persist=true}={}){
 }
 function metadataText(r){return C.fold([r.subject,r.from,r.to,r.cc,r.bcc].join(' '));}
 async function search({page=0}={}){if(!initialCatalogReady)return false;searching=true;for(const suffix of ['', 'Top']){$('pageTarget'+suffix).disabled=true;$('pageGo'+suffix).disabled=true;}const v=++queryVersion;const filters=readFilters();const terms=C.fold($('query').value).split(/\s+/).filter(Boolean);const acc=$('accountFilter').value,lab=$('labelFilter').value,from=$('dateFrom').value,to=$('dateTo').value,attach=$('attachmentFilter').value;const candidates=all.filter(r=>(!acc||r.account===acc)&&(!lab||r.labels.includes(lab))&&(!from||r.day&&r.day>=from)&&(!to||r.day&&r.day<=to)&&(!attach||(attach==='yes')===!!r.attachments.length));
- if(!terms.length){matches=candidates;currentPage=page;returnPreview=null;displayedFilters=filters;searching=false;setBrowseLoading(false);render();browseNotice(catalogWarning);return true;}const wanted=new Map(),found=new Set();for(const r of candidates){const key=r.account+'/'+r.id,meta=metadataText(r);if(terms.every(t=>meta.includes(t)))found.add(key);else wanted.set(key,meta);}
+ if(!terms.length){renderVerifiedResults(candidates,page,filters);browseNotice(catalogWarning);return true;}const wanted=new Map(),found=new Set();for(const r of candidates){const key=r.account+'/'+r.id,meta=metadataText(r);if(terms.every(t=>meta.includes(t)))found.add(key);else wanted.set(key,meta);}
  if(!returnPreview)$('resultInfo').textContent='Searching local text indexes…';
  const unavailableSearch=new Set(),selectedRoot=root;
  // Account filters already determine which accounts could contribute results.
@@ -267,7 +281,7 @@ async function search({page=0}={}){if(!initialCatalogReady)return false;searchin
   if(!returnPreview)$('resultInfo').textContent='Searched '+Math.min(offset+batch.length,segments.length)+' indexes…';
  }
  if(v!==queryVersion)return false;
- matches=candidates.filter(r=>found.has(r.account+'/'+r.id));currentPage=page;returnPreview=null;displayedFilters=filters;searching=false;setBrowseLoading(false);render();
+ renderVerifiedResults(candidates.filter(r=>found.has(r.account+'/'+r.id)),page,filters);
  browseNotice([catalogWarning,unavailableSearch.size?'Full-text search is incomplete for '+[...unavailableSearch].sort().join(', ')+'. Use Rebuild index to repair missing search indexes.':''].filter(Boolean).join(' '));return true;
 }
 function render(){const size=+$('pageSize').value,matched=returnPreview?returnPreview.matched:matches.length,total=returnPreview?returnPreview.total:all.length,pages=Math.max(1,Math.ceil(matched/size));currentPage=Math.min(currentPage,pages-1);$('rows').replaceChildren();for(const r of returnPreview?returnPreview.rows:matches.slice(currentPage*size,(currentPage+1)*size)){const tr=document.createElement('tr');const tdDate=document.createElement('td');tdDate.className='date';tdDate.textContent=r.date?new Date(r.date).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'Unknown date';const tdAddr=document.createElement('td');tdAddr.textContent=r.from||'(Not specified)';const to=document.createElement('span');to.className='address';to.textContent='To: '+(r.to||'—');tdAddr.append(to);const tdSub=document.createElement('td');const a=document.createElement('a');a.className='subject';a.textContent=r.subject||'(No subject)';a.href='archived_emails/'+r.path.split('/').map(encodeURIComponent).join('/')+'?fromArchive=1&images='+($('autoImages').checked?'auto':'manual')+'&theme='+(document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light');a.target='_self';a.addEventListener('click',e=>{

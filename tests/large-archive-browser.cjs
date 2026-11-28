@@ -92,8 +92,17 @@ const makeRecord=i=>{
   assert.equal(await page.locator('#pageTargetTop').isDisabled(),true);
   assert.equal(await page.locator('#pageGo').isDisabled(),true);
   await page.waitForFunction(()=>archiveLoadStats.metadata>0);
+  // While the catalog is still deliberately held, scroll away from the
+  // restored return position. Completion must not snap back to the old row.
+  const restoredY=await page.evaluate(()=>window.scrollY);
+  await page.mouse.move(600,400);await page.mouse.wheel(0,650);
+  await page.waitForFunction(y=>window.scrollY>=y+400,restoredY);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const scrolledY=await page.evaluate(()=>window.scrollY);
   await page.evaluate(()=>releaseTestMetadata());
   await page.waitForFunction(n=>window.ArchiveUI?.records.size===n&&!ArchiveUI.restoring,total);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert(Math.abs((await page.evaluate(()=>window.scrollY))-scrolledY)<=2,'Catalog refresh must preserve the user’s new scroll position');
   assert.equal(await page.locator('.subject').first().textContent(),'Updated fictional subject');
   assert.equal(await page.locator('#pageInfo').textContent(),'2 / 719');
   assert.equal(await page.locator('#query').isDisabled(),false);
