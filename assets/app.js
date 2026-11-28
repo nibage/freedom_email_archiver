@@ -84,7 +84,7 @@ function restorePreview(saved){
   !Array.isArray(p.rows)||p.rows.length!==Math.min(size,Math.max(0,p.matched-page*size))||
   !Array.isArray(p.accounts)||!Array.isArray(p.labels)||![...p.accounts,...p.labels].every(x=>typeof x==='string')||
   JSON.stringify(p).length>PREVIEW_LIMIT)return;
- try{for(const r of p.rows)ArchiveAccountSync.validateRecord(r.account,r);}catch{return;}
+ try{for(const r of p.rows)ArchiveAccountSync.validateRecord(C.accountName(r.account),r);}catch{return;}
  options('accountFilter',p.accounts,'All accounts');options('labelFilter',p.labels,'All labels');
  applySavedValues(saved);
  if(+$('pageSize').value!==size)return;

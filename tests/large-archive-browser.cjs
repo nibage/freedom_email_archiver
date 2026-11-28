@@ -36,12 +36,13 @@ const makeRecord=i=>{
    const original=Element.prototype.append,held=[];
    const hold=sessionStorage.getItem('hold-test-metadata')==='yes';
    let outstanding=0;
-   window.archiveLoadStats={metadata:0,manifest:0,peak:0};
+   window.archiveLoadStats={metadata:0,manifest:0,peak:0,search:0};
    window.releaseTestMetadata=()=>{sessionStorage.removeItem('hold-test-metadata');window.testMetadataReleased=true;for(const run of held.splice(0))run();};
    Element.prototype.append=function(...nodes){
     if(this===document.head&&nodes.length===1&&nodes[0].tagName==='SCRIPT'){
      const node=nodes[0],src=node.src;
      if(/\/catalog\/archive\.js\?/.test(src))window.archiveLoadStats.manifest++;
+     if(/\/synthetic\/catalog\/part-\d+-text\.js$/.test(src))window.archiveLoadStats.search++;
      if(/\/synthetic\/catalog\/part-\d+\.js$/.test(src)){
       outstanding++;window.archiveLoadStats.metadata++;window.archiveLoadStats.peak=Math.max(outstanding,window.archiveLoadStats.peak);
       for(const event of ['load','error'])node.addEventListener(event,()=>outstanding--,{once:true});
@@ -87,8 +88,21 @@ const makeRecord=i=>{
   assert.equal(await page.locator('#nextTop').isDisabled(),false);
   assert.equal((await page.evaluate(()=>archiveLoadStats)).manifest,1);
   assert.equal((await page.evaluate(()=>archiveLoadStats)).metadata,manifest.segments.length);
+  // Repeat a query that needs message text, not just metadata. All small
+  // synthetic text shards fit within the LRU byte budget.
+  const fulltextStarted=performance.now();
+  await page.evaluate(async()=>{document.getElementById('query').value='fictional body';await ArchiveUI.search();});
+  const fulltextMs=Math.round(performance.now()-fulltextStarted);
+  assert.match(await page.locator('#resultInfo').textContent(),/35,939 messages/);
+  const searchReads=(await page.evaluate(()=>archiveLoadStats)).search;
+  assert.equal(searchReads,manifest.segments.length);
+  const repeatStarted=performance.now();
+  await page.evaluate(async()=>{document.getElementById('query').value='fictional body message';await ArchiveUI.search();});
+  const repeatMs=Math.round(performance.now()-repeatStarted);
+  assert.match(await page.locator('#resultInfo').textContent(),/35,939 messages/);
+  assert.equal((await page.evaluate(()=>archiveLoadStats)).search,searchReads,'Repeat full-text search should reuse cached small shards');
   assert.deepEqual(errors,[]);
-  console.log('PASS '+total+' synthetic records, '+manifest.segments.length+' metadata shards, peak '+loadStats.peak+' concurrent loads, initial '+initialMs+' ms, cached return '+previewMs+' ms (full refresh intentionally held)');
+  console.log('PASS '+total+' synthetic records, '+manifest.segments.length+' metadata shards, peak '+loadStats.peak+' concurrent loads, initial '+initialMs+' ms, cached return '+previewMs+' ms (full refresh intentionally held), full-text '+fulltextMs+' ms, repeated full-text '+repeatMs+' ms');
   await context.close();
  }finally{if(browser)await browser.close();await fs.rm(root,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});
