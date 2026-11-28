@@ -45,7 +45,12 @@ const makeRecord=i=>{
      if(/\/synthetic\/catalog\/part-\d+-text\.js$/.test(src))window.archiveLoadStats.search++;
      if(/\/synthetic\/catalog\/part-\d+\.js$/.test(src)){
       outstanding++;window.archiveLoadStats.metadata++;window.archiveLoadStats.peak=Math.max(outstanding,window.archiveLoadStats.peak);
-      for(const event of ['load','error'])node.addEventListener(event,()=>outstanding--,{once:true});
+      // Count the read as completed before the app's onload promise can
+      // schedule the next batch; later DOM event listeners can run after that microtask.
+      for(const event of ['load','error']){
+       const key='on'+event,originalHandler=node[key];
+       node[key]=function(...args){outstanding--;return originalHandler?.apply(this,args);};
+      }
       if(hold&&!window.testMetadataReleased){held.push(()=>original.call(this,node));return;}
      }
     }
