@@ -39,9 +39,9 @@ const document={getElementById:el,documentElement:{getAttribute(){return 'light'
   const p=String(script.src).split('?')[0];
   const value=p==='archived_emails/catalog/archive.js'?manifest:
    p==='archived_emails/personal/catalog/data.js'?{kind:'metadata',records:[record]}:null;
-  queueMicrotask(()=>{if(value){window.MailArchive.receive(value);script.onload?.();}else script.onerror?.();});
+  queueMicrotask(()=>{if(value){document.currentScript=script;window.MailArchive.receive(value);document.currentScript=null;script.onload?.();}else script.onerror?.();});
  }}};
-const window={scrollY:0,scrollTo(){},addEventListener(){},showDirectoryPicker:async opts=>{pickerCalls++;option=opts;selected=currentChoice;return selected;}};
+const window={scrollY:0,scrollTo(){},addEventListener(){},removeEventListener(){},showDirectoryPicker:async opts=>{pickerCalls++;option=opts;selected=currentChoice;return selected;}};
 const saved=new Map(),database={close(){},transaction(){const tx={objectStore(){return {
  get(key){const r={};queueMicrotask(()=>{r.result=saved.get(key);r.onsuccess?.();});return r;},
  put(value,key){saved.set(key,value);queueMicrotask(()=>tx.oncomplete?.());}};}};return tx;}};

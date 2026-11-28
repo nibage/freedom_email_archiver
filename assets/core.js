@@ -127,7 +127,7 @@ async function prepare(bytes,account,depth=0,viewerDir='',{lazy=false}={}){
  return result;
 }
 class Importer{
- constructor(root,{onProgress=()=>{},signal=null,batchSize=50,emlPolicy={},refreshExisting=false}={}){this.emlPolicy=emlPolicy;this.refreshExisting=refreshExisting;this.root=root;this.onProgress=onProgress;this.signal=signal;this.batchSize=batchSize;this.records=new Map();this.pending=[];this.search=[];this.searchBytes=0;this.stats={read:0,new:0,duplicates:0,refreshed:0,emlSaved:0,emlReused:0,errors:0,bytes:0,totalBytes:0,committed:0};this.issues=[];}
+ constructor(root,{onProgress=()=>{},signal=null,batchSize=250,emlPolicy={},refreshExisting=false}={}){this.emlPolicy=emlPolicy;this.refreshExisting=refreshExisting;this.root=root;this.onProgress=onProgress;this.signal=signal;this.batchSize=batchSize;this.records=new Map();this.pending=[];this.search=[];this.searchBytes=0;this.stats={read:0,new:0,duplicates:0,refreshed:0,emlSaved:0,emlReused:0,errors:0,bytes:0,totalBytes:0,committed:0};this.issues=[];}
  async open(){this.paths=await catalogPaths(this.root);this.m=await manifest(this.root);for(const seg of this.m.segments){const data=unwrap(await read(this.root,seg.meta));if(data.kind!=='metadata')throw Error('CATALOG');for(const r of data.records)this.records.set(r.account+'/'+r.id,r);}return this;}
  async lock({signal=this.signal,timeoutMs=30000}={}){
   if(signal?.aborted)throw new DOMException('Import cancelled','AbortError');

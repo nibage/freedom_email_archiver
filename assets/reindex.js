@@ -92,7 +92,7 @@ function fromHtml(html,source){
  return {record:{...r,attachments},text:C.fold(text),legacy};
 }
 async function inspect(source){const file=await source.handle.getFile();if(file.size>128*1024*1024)throw Error('HTML_TOO_LARGE');return fromHtml(await file.text(),source);}
-async function rebuild(root,{signal,onProgress=()=>{},batchSize=100,lockHeld=false}={}){
+async function rebuild(root,{signal,onProgress=()=>{},batchSize=250,lockHeld=false}={}){
  const lock=lockHeld?null:new C.Importer(root,{signal});
  if(signal?.aborted)return {scanned:0,indexed:0,interrupted:true,committed:false};
  if(lock)await lock.lock();
@@ -158,7 +158,7 @@ async function rebuild(root,{signal,onProgress=()=>{},batchSize=100,lockHeld=fal
 /* Add only orphan HTML pages to a healthy catalog. Existing metadata/search shards
    are never rewritten, and a manifest is published only after every new page validates.
    If existing shards are damaged, fall back to the strict full HTML reconstruction. */
-async function syncMissing(root,{signal,onProgress=()=>{},batchSize=100}={}){
+async function syncMissing(root,{signal,onProgress=()=>{},batchSize=250}={}){
  const lock=new C.Importer(root,{signal});
  await lock.lock();
  const stats={scanned:0,skipped:0,indexed:0,legacyRecovered:0,errors:0,duplicates:0,segments:0,accounts:0,committed:false,interrupted:false,fullRebuild:false};

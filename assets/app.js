@@ -1,8 +1,21 @@
 (function(){'use strict';
-const C=ArchiveCore,$=id=>document.getElementById(id);let pending=null,catalogWarning='',catalogLoadVersion=0;
-window.MailArchive={receive:data=>{if(pending)pending(data);}};
-function loadScript(src){return new Promise((resolve,reject)=>{const s=document.createElement('script');let result;pending=x=>result=x;s.src=src;s.onload=()=>{pending=null;s.remove();result?resolve(result):reject(Error('CATALOG'));};s.onerror=()=>{pending=null;s.remove();reject(Error('CATALOG'));};document.head.append(s);});}
-let catalog,records=new Map(),all=[],matches=[],currentPage=0,queryVersion=0,root=null,controller=null,busy=false,accessBusy=false,cache=new Map(),chain=Promise.resolve();
+const C=ArchiveCore,$=id=>document.getElementById(id);let catalogWarning='',catalogLoadVersion=0;
+const pendingScripts=new WeakMap();
+window.MailArchive={receive:data=>{pendingScripts.get(document.currentScript)?.(data);}};
+function loadScript(src){return new Promise((resolve,reject)=>{
+ const s=document.createElement('script');let result;
+ pendingScripts.set(s,data=>result=data);s.src=src;
+ const finish=(ok)=>{pendingScripts.delete(s);s.remove();ok&&result?resolve(result):reject(Error('CATALOG'));};
+ s.onload=()=>finish(true);s.onerror=()=>finish(false);document.head.append(s);
+});}
+let catalog,records=new Map(),all=[],matches=[],currentPage=0,queryVersion=0,root=null,controller=null,busy=false,accessBusy=false,cache=new Map(),cacheBytes=0;
+let returnPreview=null,displayedFilters=null,initialCatalogReady=false,searching=false;
+const FILTER_IDS=['query','accountFilter','labelFilter','dateFrom','dateTo','attachmentFilter'];
+const BROWSE_INPUTS=[...FILTER_IDS,'pageSize','reset'];
+const readFilters=()=>Object.fromEntries(FILTER_IDS.map(id=>[id,$(id).value]));
+const sameFilters=(a,b)=>a&&b&&FILTER_IDS.every(id=>a[id]===b[id]);
+const LOAD_CONCURRENCY=12,PREVIEW_LIMIT=256*1024,SEARCH_CACHE_LIMIT=24*1024*1024;
+
 const nestedViewer=/(?:^|\/)__email_archiver\/index\.html$/i.test(decodeURIComponent(location.pathname));
 const localUrl=p=>(nestedViewer?'../':'')+p;
 const returnKey='email-archive-return:'+location.pathname,imagesKey='email-archive-images:'+location.pathname;
@@ -30,12 +43,57 @@ clearArchiveReturn();
 try{const saved=sessionStorage.getItem(imagesKey);if(saved!==null)$('autoImages').checked=saved==='on';}catch{/* Default to checked. */}
 $('autoImages').addEventListener('change',()=>{try{sessionStorage.setItem(imagesKey,$('autoImages').checked?'on':'off');}catch{}render();});
 function saveReturnPosition(section='browse'){
- const inputs=['query','accountFilter','labelFilter','dateFrom','dateTo','attachmentFilter','pageSize'];
- const values=Object.fromEntries(inputs.map(id=>[id,$(id).value]));
+ const values={...readFilters(),pageSize:$('pageSize').value};
  const saved={values,page:currentPage,scrollY:window.scrollY,when:Date.now(),section};
- // Save email navigation; session storage also supports old direct Back links.
+ // Keep only the visible page's display metadata, not message bodies or
+ // the full catalog. History supports Back; session storage supports old
+ // standalone email links that navigate directly to index.html.
+ try{
+  let preview=returnPreview;
+  if(!preview&&!searching&&initialCatalogReady&&sameFilters(values,displayedFilters)){
+   const size=+$('pageSize').value;
+   preview={version:1,total:all.length,matched:matches.length,accounts:catalog.accounts,
+    labels:Array.from($('labelFilter').options||[]).map(o=>o.value).filter(Boolean),
+    rows:matches.slice(currentPage*size,(currentPage+1)*size).map(r=>({
+     id:r.id,account:r.account,path:r.path,folder:r.folder,date:r.date,
+     from:r.from,to:r.to,subject:r.subject,labels:r.labels,attachments:r.attachments.map(()=>null),original:!!r.original
+    }))};
+  }
+  if(preview&&JSON.stringify(preview).length<=PREVIEW_LIMIT)saved.preview=preview;
+ }catch{/* An unusually large page may simply use the normal loading path. */}
  try{history.replaceState({...history.state,archiveReturn:saved},'');}catch{}
  try{sessionStorage.setItem(returnKey,JSON.stringify(saved));}catch{}
+}
+function setBrowseLoading(loading){
+ for(const id of BROWSE_INPUTS)$(id).disabled=loading;
+ if(loading)for(const suffix of ['', 'Top']){$('prev'+suffix).disabled=true;$('next'+suffix).disabled=true;}
+}
+function applySavedValues(saved){
+ if(!saved?.values)return;
+ for(const [id,value] of Object.entries(saved.values)){
+  if(![...FILTER_IDS,'pageSize'].includes(id)||typeof value!=='string')continue;
+  const field=$(id);
+  if(field.tagName!=='SELECT'||Array.from(field.options).some(option=>option.value===value))field.value=value;
+ }
+}
+function restorePreview(saved){
+ const p=saved?.preview,size=Number(saved?.values?.pageSize),page=Number(saved?.page);
+ if(!p||p.version!==1||!Number.isSafeInteger(size)||size<1||size>200||
+  !Number.isSafeInteger(page)||page<0||!Number.isSafeInteger(p.total)||!Number.isSafeInteger(p.matched)||
+  p.total<0||p.matched<0||p.matched>p.total||page>=Math.max(1,Math.ceil(p.matched/size))||
+  !Array.isArray(p.rows)||p.rows.length!==Math.min(size,Math.max(0,p.matched-page*size))||
+  !Array.isArray(p.accounts)||!Array.isArray(p.labels)||![...p.accounts,...p.labels].every(x=>typeof x==='string')||
+  JSON.stringify(p).length>PREVIEW_LIMIT)return;
+ try{for(const r of p.rows)ArchiveAccountSync.validateRecord(r.account,r);}catch{return;}
+ options('accountFilter',p.accounts,'All accounts');options('labelFilter',p.labels,'All labels');
+ applySavedValues(saved);
+ if(+$('pageSize').value!==size)return;
+ returnPreview=p;currentPage=page;
+ $('activeRootInfo').textContent='archived_emails/ · '+p.total.toLocaleString('en-GB')+' indexed messages';
+ render();
+ // The cached page is provisional until the current index has been checked.
+ // Paging/filtering is temporarily disabled, but visible emails can be opened.
+ requestAnimationFrame(()=>{if(returnPreview===p)window.scrollTo(0,Math.max(0,Number(saved.scrollY)||0));});
 }
 function restoreReturnPosition(saved){
  if(!saved||remembered!==saved)return;
@@ -45,7 +103,20 @@ function restoreReturnPosition(saved){
 }
 window.addEventListener('pageshow',event=>{if(event.persisted){clearArchiveReturn();try{sessionStorage.removeItem(returnKey);}catch{}}});
 // All indexed data lives beneath archived_emails/ relative to this index.html.
-function load(src){const p=chain.then(()=>loadScript(localUrl(src)));chain=p.catch(()=>{});return p;}
+function load(src){return loadScript(localUrl(src));}
+function clearSearchCache(){cache.clear();cacheBytes=0;}
+function rememberSearchShard(path,data){
+ // A byte budget, rather than a four-file FIFO, retains useful small shards
+ // while keeping the memory cost bounded for large emails.
+ const bytes=data.records.reduce((n,x)=>n+2*(x.key.length+x.text.length)+64,0);
+ if(bytes>SEARCH_CACHE_LIMIT)return;
+ while(cache.size&&cacheBytes+bytes>SEARCH_CACHE_LIMIT){const key=cache.keys().next().value;cacheBytes-=cache.get(key).bytes;cache.delete(key);}
+ cache.set(path,{data,bytes});cacheBytes+=bytes;
+}
+function cachedSearchShard(path){
+ const entry=cache.get(path);if(!entry)return null;
+ cache.delete(path);cache.set(path,entry);return entry.data;
+}
 function notice(s){$('operationNotice').textContent=s;$('operationNotice').hidden=!s;}
 function browseNotice(s){$('notice').textContent=s;$('notice').hidden=!s;}
 function options(id,items,first){const el=$(id),old=el.value;el.replaceChildren(new Option(first,''));for(const s of items)el.add(new Option(s,s));if(items.includes(old))el.value=old;}
@@ -103,20 +174,35 @@ async function readCatalogView({persist=true}={}){
  // metadata shard is unavailable, hide that entire account in this view.
  const groups=new Map(),unavailable=new Set(),usable=[];
  let invalidSegment=false;
- for(const seg of nextCatalog.segments){
-  let account;
-  try{account=ArchiveAccountSync.segmentAccount(seg);}catch{invalidSegment=true;continue;}
-  if(unavailable.has(account))continue;
-  try{
-   const m=await loadArchiveSegment(seg.meta,selectedRoot);
-   if(m?.kind!=='metadata'||!Array.isArray(m.records)||m.records.length!==seg.count)throw Error('CATALOG');
-   if(!groups.has(account))groups.set(account,new Map());
-   for(const r of m.records){
-    if(r?.account!==account||typeof r.id!=='string'||typeof r.path!=='string'||!r.path.startsWith(account+'/')||!Array.isArray(r.labels)||!Array.isArray(r.attachments))throw Error('CATALOG');
-    groups.get(account).set(r.account+'/'+r.id,r);
-   }
-   usable.push(seg);
-  }catch{unavailable.add(account);groups.delete(account);}
+ // Load bounded batches concurrently, but apply each result in manifest
+ // order so later metadata revisions still override older records.
+ for(let offset=0;offset<nextCatalog.segments.length;offset+=LOAD_CONCURRENCY){
+  if(root!==selectedRoot||revision!==selectionVersion||loadVersion!==catalogLoadVersion)return;
+  const batch=nextCatalog.segments.slice(offset,offset+LOAD_CONCURRENCY);
+  const loaded=await Promise.all(batch.map(async seg=>{
+   let account;
+   try{account=ArchiveAccountSync.segmentAccount(seg);}catch{return {invalid:true};}
+   if(unavailable.has(account))return {account};
+   try{
+    const m=await loadArchiveSegment(seg.meta,selectedRoot);
+    if(m?.kind!=='metadata'||!Array.isArray(m.records)||m.records.length!==seg.count)throw Error('CATALOG');
+    return {account,seg,rows:m.records};
+   }catch{return {account};}
+  }));
+  for(const item of loaded){
+   if(item.invalid){invalidSegment=true;continue;}
+   const {account,seg,rows}=item;
+   if(unavailable.has(account))continue;
+   try{
+    if(!rows)throw Error('CATALOG');
+    if(!groups.has(account))groups.set(account,new Map());
+    for(const r of rows){
+     if(r?.account!==account||typeof r.id!=='string'||typeof r.path!=='string'||!r.path.startsWith(account+'/')||!Array.isArray(r.labels)||!Array.isArray(r.attachments))throw Error('CATALOG');
+     groups.get(account).set(r.account+'/'+r.id,r);
+    }
+    usable.push(seg);
+   }catch{unavailable.add(account);groups.delete(account);}
+  }
  }
  if(root!==selectedRoot||revision!==selectionVersion||loadVersion!==catalogLoadVersion)return;
  const found=new Map();
@@ -131,34 +217,61 @@ async function readCatalogView({persist=true}={}){
  catalogWarning=warnings.join(' ');browseNotice(catalogWarning);
  queryVersion++;
  catalog={...nextCatalog,accounts:[...groups.keys()].sort(),segments:usable.filter(s=>!unavailable.has(ArchiveAccountSync.segmentAccount(s))),total:found.size};
- records=found;cache.clear();
- all=[...records.values()].sort((a,b)=>(b.date||'').localeCompare(a.date||'')||a.id.localeCompare(b.id));
+ records=found;clearSearchCache();
+ // ISO dates and hexadecimal IDs need only a lexical comparison.
+ const cmp=(a,b)=>a<b?-1:a>b?1:0;
+ all=[...records.values()].sort((a,b)=>cmp(b.date||'',a.date||'')||cmp(a.id,b.id));
  options('accountFilter',catalog.accounts,'All accounts');
  options('labelFilter',[...new Set(all.flatMap(r=>r.labels))].sort(),'All labels');
  const saved=remembered;
- if(saved?.values){
-  for(const [id,value] of Object.entries(saved.values)){
-   if(!['query','accountFilter','labelFilter','dateFrom','dateTo','attachmentFilter','pageSize'].includes(id)||typeof value!=='string')continue;
-   const field=$(id);
-   if(field.tagName!=='SELECT'||Array.from(field.options).some(option=>option.value===value))field.value=value;
-  }
- }
+ applySavedValues(saved);
  $('activeRootInfo').textContent='archived_emails/ · '+all.length.toLocaleString('en-GB')+' indexed messages';
  // Reloading the catalog (including when saved folder access is restored)
  // must not reset pagination. Only explicit filter changes reset to page one.
  const page=saved?Math.max(0,Math.floor(Number(saved.page)||0)):currentPage;
+ // Revalidate the cached result against disk; never substitute it for the
+ // authoritative catalog or leave stale results as a final answer.
+ initialCatalogReady=true;
  const completed=await search({page});
  if(completed&&root===selectedRoot&&revision===selectionVersion)restoreReturnPosition(saved);
  if(root===selectedRoot&&revision===selectionVersion&&loadVersion===catalogLoadVersion)await loadRootAccounts(selectedRoot);
 }
 function metadataText(r){return C.fold([r.subject,r.from,r.to,r.cc,r.bcc].join(' '));}
-async function search({page=0}={}){const v=++queryVersion;const terms=C.fold($('query').value).split(/\s+/).filter(Boolean);const acc=$('accountFilter').value,lab=$('labelFilter').value,from=$('dateFrom').value,to=$('dateTo').value,attach=$('attachmentFilter').value;const candidates=all.filter(r=>(!acc||r.account===acc)&&(!lab||r.labels.includes(lab))&&(!from||r.day&&r.day>=from)&&(!to||r.day&&r.day<=to)&&(!attach||(attach==='yes')===!!r.attachments.length));
- if(!terms.length){matches=candidates;currentPage=page;render();browseNotice(catalogWarning);return true;}const wanted=new Map(),found=new Set();for(const r of candidates){const key=r.account+'/'+r.id,meta=metadataText(r);if(terms.every(t=>meta.includes(t)))found.add(key);else wanted.set(key,meta);}
- $('resultInfo').textContent='Searching local text indexes…';let done=0;const unavailableSearch=new Set();for(const seg of catalog.segments){if(v!==queryVersion)return false;if(!seg.search)continue;let data=cache.get(seg.search);if(!data){try{data=await loadArchiveSegment(seg.search,root);if(data?.kind!=='search'||!Array.isArray(data.records)||data.records.some(x=>typeof x?.key!=='string'||typeof x.text!=='string'))throw Error('CATALOG');cache.set(seg.search,data);if(cache.size>4)cache.delete(cache.keys().next().value);}catch{unavailableSearch.add(ArchiveAccountSync.segmentAccount(seg));continue;}}for(const x of data.records){const meta=wanted.get(x.key);if(meta!==undefined){const hay=meta+' '+C.fold(x.text);if(terms.every(t=>hay.includes(t)))found.add(x.key);}}done++;if(done%5===0){$('resultInfo').textContent='Searched '+done+' indexes…';await new Promise(r=>setTimeout(r,0));}}
- if(v!==queryVersion)return false;matches=candidates.filter(r=>found.has(r.account+'/'+r.id));currentPage=page;render();browseNotice([catalogWarning,unavailableSearch.size?'Full-text search is incomplete for '+[...unavailableSearch].sort().join(', ')+'. Use Rebuild index to repair missing search indexes.':''].filter(Boolean).join(' '));return true;}
-function render(){const size=+$('pageSize').value,pages=Math.max(1,Math.ceil(matches.length/size));currentPage=Math.min(currentPage,pages-1);$('rows').replaceChildren();for(const r of matches.slice(currentPage*size,(currentPage+1)*size)){const tr=document.createElement('tr');const tdDate=document.createElement('td');tdDate.className='date';tdDate.textContent=r.date?new Date(r.date).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'Unknown date';const tdAddr=document.createElement('td');tdAddr.textContent=r.from||'(Not specified)';const to=document.createElement('span');to.className='address';to.textContent='To: '+(r.to||'—');tdAddr.append(to);const tdSub=document.createElement('td');const a=document.createElement('a');a.className='subject';a.textContent=r.subject||'(No subject)';a.href='archived_emails/'+r.path.split('/').map(encodeURIComponent).join('/')+'?fromArchive=1&images='+($('autoImages').checked?'auto':'manual')+'&theme='+(document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light');a.target='_self';a.addEventListener('click',e=>{
+async function search({page=0}={}){if(!initialCatalogReady)return false;searching=true;const v=++queryVersion;const filters=readFilters();const terms=C.fold($('query').value).split(/\s+/).filter(Boolean);const acc=$('accountFilter').value,lab=$('labelFilter').value,from=$('dateFrom').value,to=$('dateTo').value,attach=$('attachmentFilter').value;const candidates=all.filter(r=>(!acc||r.account===acc)&&(!lab||r.labels.includes(lab))&&(!from||r.day&&r.day>=from)&&(!to||r.day&&r.day<=to)&&(!attach||(attach==='yes')===!!r.attachments.length));
+ if(!terms.length){matches=candidates;currentPage=page;returnPreview=null;displayedFilters=filters;searching=false;setBrowseLoading(false);render();browseNotice(catalogWarning);return true;}const wanted=new Map(),found=new Set();for(const r of candidates){const key=r.account+'/'+r.id,meta=metadataText(r);if(terms.every(t=>meta.includes(t)))found.add(key);else wanted.set(key,meta);}
+ if(!returnPreview)$('resultInfo').textContent='Searching local text indexes…';
+ const unavailableSearch=new Set(),selectedRoot=root;
+ // Account filters already determine which accounts could contribute results.
+ const wantedAccounts=new Set(candidates.filter(r=>wanted.has(r.account+'/'+r.id)).map(r=>r.account));
+ const segments=catalog.segments.filter(seg=>seg.search&&wantedAccounts.has(ArchiveAccountSync.segmentAccount(seg)));
+ for(let offset=0;offset<segments.length;offset+=LOAD_CONCURRENCY){
+  if(v!==queryVersion)return false;
+  const batch=segments.slice(offset,offset+LOAD_CONCURRENCY);
+  const loaded=await Promise.all(batch.map(async seg=>{
+   let data=cachedSearchShard(seg.search);
+   try{
+    if(!data){
+     data=await loadArchiveSegment(seg.search,selectedRoot);
+     if(data?.kind!=='search'||!Array.isArray(data.records)||data.records.some(x=>typeof x?.key!=='string'||typeof x.text!=='string'))throw Error('CATALOG');
+     if(v===queryVersion)rememberSearchShard(seg.search,data);
+    }
+    return {seg,data};
+   }catch{return {seg};}
+  }));
+  if(v!==queryVersion)return false;
+  for(const {seg,data} of loaded){
+   if(!data){unavailableSearch.add(ArchiveAccountSync.segmentAccount(seg));continue;}
+   for(const x of data.records){const meta=wanted.get(x.key);if(meta!==undefined&&!found.has(x.key)){const hay=meta+' '+C.fold(x.text);if(terms.every(t=>hay.includes(t)))found.add(x.key);}}
+  }
+  if(!returnPreview)$('resultInfo').textContent='Searched '+Math.min(offset+batch.length,segments.length)+' indexes…';
+ }
+ if(v!==queryVersion)return false;
+ matches=candidates.filter(r=>found.has(r.account+'/'+r.id));currentPage=page;returnPreview=null;displayedFilters=filters;searching=false;setBrowseLoading(false);render();
+ browseNotice([catalogWarning,unavailableSearch.size?'Full-text search is incomplete for '+[...unavailableSearch].sort().join(', ')+'. Use Rebuild index to repair missing search indexes.':''].filter(Boolean).join(' '));return true;
+}
+function render(){const size=+$('pageSize').value,matched=returnPreview?returnPreview.matched:matches.length,total=returnPreview?returnPreview.total:all.length,pages=Math.max(1,Math.ceil(matched/size));currentPage=Math.min(currentPage,pages-1);$('rows').replaceChildren();for(const r of returnPreview?returnPreview.rows:matches.slice(currentPage*size,(currentPage+1)*size)){const tr=document.createElement('tr');const tdDate=document.createElement('td');tdDate.className='date';tdDate.textContent=r.date?new Date(r.date).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'Unknown date';const tdAddr=document.createElement('td');tdAddr.textContent=r.from||'(Not specified)';const to=document.createElement('span');to.className='address';to.textContent='To: '+(r.to||'—');tdAddr.append(to);const tdSub=document.createElement('td');const a=document.createElement('a');a.className='subject';a.textContent=r.subject||'(No subject)';a.href='archived_emails/'+r.path.split('/').map(encodeURIComponent).join('/')+'?fromArchive=1&images='+($('autoImages').checked?'auto':'manual')+'&theme='+(document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light');a.target='_self';a.addEventListener('click',e=>{
  if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey)saveReturnPosition();
-});tdSub.append(a);for(const text of [r.account,...r.labels]){const s=document.createElement('span');s.className='badge';s.textContent=text;tdSub.append(s);}const tdAtt=document.createElement('td');tdAtt.textContent=(r.attachments.length?'⌕ '+r.attachments.length:'—')+(r.original?' · EML':'');tr.append(tdDate,tdAddr,tdSub,tdAtt);$('rows').append(tr);}$('empty').hidden=!!matches.length;$('resultInfo').textContent=matches.length.toLocaleString('en-GB')+' messages'+(matches.length!==all.length?' of '+all.length.toLocaleString('en-GB'):'');for(const suffix of ['', 'Top']){$('pageInfo'+suffix).textContent=(currentPage+1)+' / '+pages;$('prev'+suffix).disabled=currentPage===0;$('next'+suffix).disabled=currentPage>=pages-1;}}
+});tdSub.append(a);for(const text of [r.account,...r.labels]){const s=document.createElement('span');s.className='badge';s.textContent=text;tdSub.append(s);}const tdAtt=document.createElement('td');tdAtt.textContent=(r.attachments.length?'⌕ '+r.attachments.length:'—')+(r.original?' · EML':'');tr.append(tdDate,tdAddr,tdSub,tdAtt);$('rows').append(tr);}$('empty').hidden=!!matched;$('resultInfo').textContent=matched.toLocaleString('en-GB')+' messages'+(matched!==total?' of '+total.toLocaleString('en-GB'):'')+(returnPreview?' · Refreshing catalog…':'');for(const suffix of ['', 'Top']){$('pageInfo'+suffix).textContent=(currentPage+1)+' / '+pages;$('prev'+suffix).disabled=!!returnPreview||currentPage===0;$('next'+suffix).disabled=!!returnPreview||currentPage>=pages-1;}}
 let timer;for(const id of ['query','accountFilter','labelFilter','dateFrom','dateTo','attachmentFilter'])$(id).addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>search().catch(showBrowseError),200);});window.addEventListener('archive-theme-change',render);$('pageSize').onchange=render;for(const suffix of ['', 'Top']){$('prev'+suffix).onclick=()=>{if(currentPage>0){currentPage--;render();window.scrollTo(0,0);}};$('next'+suffix).onclick=()=>{if(currentPage+1<Math.ceil(matches.length/+$('pageSize').value)){currentPage++;render();window.scrollTo(0,0);}};}$('reset').onclick=()=>{for(const id of ['query','accountFilter','labelFilter','dateFrom','dateTo','attachmentFilter'])$(id).value='';search().catch(showBrowseError);};
 function tab(which){
  $('browse').hidden=which!=='browse';
@@ -172,8 +285,13 @@ function tab(which){
 $('browseTab').onclick=()=>tab('browse');
 $('importTab').onclick=()=>tab('import');
 tab('browse');
+function preventLeave(e){e.preventDefault();e.returnValue='';}
 function ready(){
  const active=busy||repairBusy||readerBusy||accessBusy;
+ // An always-installed beforeunload handler can make the browser decline
+ // its back/forward cache. Only register it while an operation is active.
+ if(active)window.addEventListener('beforeunload',preventLeave);
+ else window.removeEventListener('beforeunload',preventLeave);
  $('start').disabled=active||!$('files').files.length;
  for(const id of ['files','importAccountSelect','importAccount','connectArchive','previewReaders','upgradeReaders','retainSignedEml','retainStarredEml','retainImportantEml'])$(id).disabled=active;
 }
@@ -271,7 +389,7 @@ function setAccessStatus(message,kind=''){
 async function forgetArchiveAccess(){
  // Invalidate outstanding loads before restoring the independent local view.
  root=null;parentHandle=null;recentParent=null;selectionVersion++;queryVersion++;
- cache.clear();
+ clearSearchCache();
  $('connectArchive').textContent='Enable archive access';
  setAccessStatus('The folder was moved, is unavailable or access has expired. Select the folder containing this index.html again to enable writes. Browsing uses local relative paths.','error');
  await dbPut(folderPreference,null);
@@ -384,7 +502,6 @@ async function loadRecent(){
   if(!root)try{await loadRootAccounts(null);}catch{}
  }
 }
-void loadRecent();
 $('files').onchange=()=>{const files=Array.from($('files').files);$('fileInfo').textContent=files.length+' files · '+(files.reduce((s,f)=>s+f.size,0)/1024**3).toFixed(2)+' GiB. Allow at least this space plus a reserve on the destination drive.';ready();};
 function progress(s){$('progress').value=s.totalBytes?Math.min(100,100*s.bytes/s.totalBytes):0;for(const [id,k] of [['readCount','read'],['newCount','new'],['dupeCount','duplicates'],['emlSavedCount','emlSaved'],['emlReusedCount','emlReused'],['errorCount','errors']])$(id).textContent=s[k].toLocaleString('en-GB');$('progressDetail').textContent=(s.bytes/1024**2).toFixed(1)+' / '+(s.totalBytes/1024**2).toFixed(1)+' MiB read · '+s.committed+' changes committed to the catalog';}
 $('start').onclick=async()=>{
@@ -454,7 +571,10 @@ function errorText(e){
  return msgs[e?.message]||('Operation failed ('+(e?.message||e?.name||'unknown')+'). Check folder permissions, free space and archive locks.');
 }
 function showError(e){notice(errorText(e));}
-function showBrowseError(e){catalogWarning=errorText(e);browseNotice(catalogWarning);}
+function showBrowseError(e){
+ if(returnPreview){returnPreview=null;initialCatalogReady=false;searching=false;setBrowseLoading(true);$('rows').replaceChildren();$('activeRootInfo').textContent='archived_emails/ · Catalog unavailable';$('resultInfo').textContent='Catalog unavailable';}
+ catalogWarning=errorText(e);browseNotice(catalogWarning);
+}
 
 
 let repairBusy=false,repairController=null;
@@ -533,8 +653,15 @@ $('upgradeReaders').onclick=async()=>{
 };
 $('stopReindex').onclick=()=>repairController?.abort();
 $('stopCheck').onclick=()=>readerController?.abort();
-window.addEventListener('beforeunload',e=>{if(busy||repairBusy||readerBusy||accessBusy){e.preventDefault();e.returnValue='';}});
-window.ArchiveUI={readCatalog,search,load,get root(){return root;},get records(){return records;},get catalog(){return catalog;}};
-readCatalog().catch(showBrowseError);
+window.ArchiveUI={readCatalog,search,load,get root(){return root;},get records(){return records;},get catalog(){return catalog;},get restoring(){return !!returnPreview;}};
+setBrowseLoading(true);
+try{restorePreview(remembered);}catch{/* Browser storage is only an optimization. */}
+(async()=>{
+ // Restore a saved authorized handle first. bindParent already loads the
+ // catalog, so do not simultaneously start a second file:// scan.
+ try{await loadRecent();if(!catalog)await readCatalog();}
+ catch(e){showBrowseError(e);}
+ finally{ready();}
+})();
 })();
 
