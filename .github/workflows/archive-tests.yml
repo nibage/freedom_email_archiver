@@ -48,3 +48,5 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Verify actual file-browser import and recovery flow
         run: node tests/browser-flow.cjs
+      - name: Verify large archive return and bounded parallel loading
+        run: node tests/large-archive-browser.cjs

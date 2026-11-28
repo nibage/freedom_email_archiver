@@ -105,7 +105,7 @@ async function rebuild(root,{signal,onProgress=()=>{},batchSize=250,lockHeld=fal
   let previous;
   try{previous=await C.manifest(root);}catch{previous=C.empty();}
   const seen=new Set(),segments=[],accounts=new Set(),failures=[];
-  const token=crypto.randomUUID(),batch=[],search=[];
+  const token=crypto.randomUUID(),batch=[],search=[];let searchBytes=0;
   let bucket=null;
   const flush=async()=>{
    if(!batch.length)return;
@@ -114,7 +114,7 @@ async function rebuild(root,{signal,onProgress=()=>{},batchSize=250,lockHeld=fal
    await C.write(root,textFile,C.wrap({kind:'search',records:search}));
    await C.write(root,meta,C.wrap({kind:'metadata',records:batch}));
    segments.push({meta,search:textFile,count:batch.length});
-   stats.segments++;batch.length=0;search.length=0;notify();
+   stats.segments++;batch.length=0;search.length=0;searchBytes=0;notify();
   };
   for await(const source of scan(root)){
    if(signal?.aborted)break;
@@ -132,8 +132,8 @@ async function rebuild(root,{signal,onProgress=()=>{},batchSize=250,lockHeld=fal
      catch{stats.brokenAttachments++;}
     }
     if(record.original&&!await C.exists(root,source.folder+'/'+record.original.href))stats.missingOriginals++;
-    batch.push(record);search.push({key,text});accounts.add(source.account);stats.indexed++;
-    if(batch.length>=batchSize)await flush();
+    batch.push(record);search.push({key,text});searchBytes+=text.length*2;accounts.add(source.account);stats.indexed++;
+    if(batch.length>=batchSize||searchBytes>=4*1024*1024)await flush();
    }catch(e){stats.errors++;if(failures.length<5)failures.push({path:source.path,code:e.message||e.name||'READ_ERROR'});}
    if(stats.scanned<=5||stats.scanned%25===0){notify();await new Promise(resolve=>setTimeout(resolve,0));}
   }
@@ -186,7 +186,7 @@ async function syncMissing(root,{signal,onProgress=()=>{},batchSize=250}={}){
    const rebuilt=await rebuild(root,{signal,onProgress:d=>onProgress({...d,fullRebuild:true,skipped:0}),batchSize,lockHeld:true});
    return {...rebuilt,fullRebuild:true,skipped:0};
   }
-  const seen=new Set(),segments=[],accounts=new Set(old.accounts||[]),batch=[],search=[];
+  const seen=new Set(),segments=[],accounts=new Set(old.accounts||[]),batch=[],search=[];let searchBytes=0;
   const token=crypto.randomUUID();
   let bucket=null;
   const flush=async()=>{
@@ -196,7 +196,7 @@ async function syncMissing(root,{signal,onProgress=()=>{},batchSize=250}={}){
    await C.write(root,textFile,C.wrap({kind:'search',records:search}));
    await C.write(root,meta,C.wrap({kind:'metadata',records:batch}));
    segments.push({meta,search:textFile,count:batch.length});
-   stats.segments++;batch.length=0;search.length=0;notify();
+   stats.segments++;batch.length=0;search.length=0;searchBytes=0;notify();
   };
   for await(const source of scan(root)){
    if(signal?.aborted){stats.interrupted=true;break;}
@@ -212,10 +212,10 @@ async function syncMissing(root,{signal,onProgress=()=>{},batchSize=250}={}){
      if(bucket!==null&&bucket!==source.account)await flush();
      bucket=source.account;
      const item=await inspect(source);
-     batch.push(item.record);search.push({key,text:item.text});
+     batch.push(item.record);search.push({key,text:item.text});searchBytes+=item.text.length*2;
      accounts.add(source.account);stats.indexed++;
      if(item.legacy)stats.legacyRecovered++;
-     if(batch.length>=batchSize)await flush();
+     if(batch.length>=batchSize||searchBytes>=4*1024*1024)await flush();
     }catch{stats.errors++;}
    }
    if(stats.scanned%100===0){notify();await new Promise(r=>setTimeout(r,0));}

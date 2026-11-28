@@ -83,7 +83,7 @@ No installation or account is required.
 
 ### Browse and search
 
-Open `index.html` and choose **Browse archive**. Search by subject, address or message text and combine the account, Gmail label, date and attachment filters. Click an email to open its standalone HTML page. **Back to archive** or your browser's Back button restores your browsing position. Switch between light and dark mode in the header; older saved messages may retain their original appearance.
+Open `index.html` and choose **Browse archive**. Search by subject, address or message text and combine the account, Gmail label, date and attachment filters. Click an email to open its standalone HTML page. **Back to archive** or your browser's Back button restores your browsing position. When a full reload is necessary, the browser can show a small cached preview of the last results page while the current catalog is refreshed. Paging and filters become available when that refresh finishes. No index rebuild is needed to benefit from this optimization. Switch between light and dark mode in the header; older saved messages may retain their original appearance.
 
 No folder permission is required for reading or searching an indexed archive. Remote email images can contact the sender's servers; disable **Load external images automatically** if you prefer.
 

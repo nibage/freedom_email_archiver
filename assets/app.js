@@ -110,6 +110,7 @@ function rememberSearchShard(path,data){
  // while keeping the memory cost bounded for large emails.
  const bytes=data.records.reduce((n,x)=>n+2*(x.key.length+x.text.length)+64,0);
  if(bytes>SEARCH_CACHE_LIMIT)return;
+ if(cache.has(path)){cacheBytes-=cache.get(path).bytes;cache.delete(path);}
  while(cache.size&&cacheBytes+bytes>SEARCH_CACHE_LIMIT){const key=cache.keys().next().value;cacheBytes-=cache.get(key).bytes;cache.delete(key);}
  cache.set(path,{data,bytes});cacheBytes+=bytes;
 }

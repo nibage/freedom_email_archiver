@@ -49,6 +49,14 @@ Click a message to read it. It opens its standalone HTML in the same tab, with r
 
 The one-time operating-system permission picker **cannot safely be bypassed by a local HTML page** and is used only by **Enable archive access**, never by **Start import**, **Check existing** or **Rebuild index**. It grants access to the application directory; it is not a data-root selector. Chrome does not disclose an absolute filesystem path to the page, so the application checks the folder's name and files rather than claiming to verify the absolute path.
 
+## Large archive performance
+
+The viewer retains its page when the browser's back/forward cache (BFCache) is available. It installs the unload warning only during active operations. If a browser performs a full navigation instead, the last visible results page, selected filters, result counts and scroll position are saved in a bounded temporary history/session snapshot (maximum 256 KiB of serialized preview data, no email bodies). On return, this preview is rendered immediately, marked as refreshing, and replaced with verified results after loading the real catalog. Paging and filtering wait for that refresh; the snapshot is never the source of truth. If browser storage is disabled or the page exceeds the limit, the viewer falls back to ordinary loading.
+
+The catalog and text-search shards are loaded in batches of up to 12 concurrent reads. Metadata revisions are applied in manifest order, regardless of completion order. Startup restores any authorized directory handle before loading the catalog, rather than starting duplicate scans. Full-text lookup skips accounts that cannot contribute and keeps a bounded approximately 24 MiB in-memory LRU cache of text shards. Nothing in these caches is required for archive portability.
+
+New imports and explicit index rebuilds use batches of up to 250 messages, with a 4 MiB estimated text-payload threshold (a single unusually large message can exceed that threshold). Existing 50-message shards remain compatible and do not require migration or rewriting. An explicit Rebuild index can create larger shards, but is optional and is not run automatically for performance.
+
 ## Automatic account synchronization
 
 On startup and when archive access is enabled, the application enumerates account directories and reconciles the main manifest. Removed accounts are dropped from the current and backup manifests under the existing exclusive writer lock. The surviving metadata/search shards and all saved HTML, attachments and EML files remain untouched. Unique message counts come from per-account index pointers or metadata, not summed shard lengths (label updates can repeat a message ID).
