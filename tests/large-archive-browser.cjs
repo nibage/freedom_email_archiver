@@ -97,7 +97,7 @@ const makeRecord=i=>{
   const searchReads=(await page.evaluate(()=>archiveLoadStats)).search;
   assert.equal(searchReads,manifest.segments.length);
   const repeatStarted=performance.now();
-  await page.evaluate(async()=>{document.getElementById('query').value='fictional body message';await ArchiveUI.search();});
+  await page.evaluate(async()=>{document.getElementById('query').value='body fictional';await ArchiveUI.search();});
   const repeatMs=Math.round(performance.now()-repeatStarted);
   assert.match(await page.locator('#resultInfo').textContent(),/35,939 messages/);
   assert.equal((await page.evaluate(()=>archiveLoadStats)).search,searchReads,'Repeat full-text search should reuse cached small shards');
