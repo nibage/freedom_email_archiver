@@ -53,7 +53,8 @@ jobs:
         run: node tests/large-archive-browser.cjs
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: v1.0.0')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: v1.0.0')
     needs: [eml-source-and-public-fixtures, browser-regressions]
     runs-on: ubuntu-latest
     permissions:
