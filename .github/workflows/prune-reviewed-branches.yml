@@ -1,0 +1,49 @@
+name: Prune reviewed obsolete branches
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  pull-requests: read
+jobs:
+  prune:
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'cleanup: prune reviewed branches'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Prune ancestors and explicitly reviewed superseded heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin --prune
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --jq '.[] | select(.head.repo.full_name == .base.repo.full_name) | .head.ref' > /tmp/open-pr-heads
+          # Exact reviewed SHA only. These branches were merged by squash,
+          # or their closed PRs explicitly document a superseding implementation.
+          cat > /tmp/reviewed-heads <<'EOF'
+          fix/browser-import-and-recovery 7dc370b1ec7cd05de435f7bba78a0b2f13b6c0b3
+          fix/standalone-reading-progress 7dc370b1ec7cd05de435f7bba78a0b2f13b6c0b3
+          fix/catalog-rebuild-image-reasons-and-import-simplification 3f15991ac184f0ca48cffbc6b131d1dedfe147e8
+          fix/skip-current-renderer-duplicate-rewrites c382d798f7fc4ddee04f02fc945b97af262cc846
+          fix/simple-message-view-and-index-progress 84a3adc71467a01842ae19ead7c2a3888e032cb5
+          EOF
+          while read -r ref sha; do
+            branch="${ref#refs/remotes/origin/}"
+            [[ "$branch" == main || "$branch" == HEAD ]] && continue
+            if grep -Fxq "$branch" /tmp/open-pr-heads; then
+              echo "Preserve open PR: $branch"
+              continue
+            fi
+            if git merge-base --is-ancestor "$sha" origin/main || grep -Fxq "$branch $sha" /tmp/reviewed-heads; then
+              # Force-with-lease protects work pushed after the review.
+              echo "Pruning $branch at $sha"
+              git push --force-with-lease="refs/heads/$branch:$sha" origin ":refs/heads/$branch"
+            else
+              echo "Preserve unmerged work: $branch"
+            fi
+          done < <(git for-each-ref --format='%(refname) %(objectname)' refs/remotes/origin/)
