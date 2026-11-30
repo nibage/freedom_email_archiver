@@ -2,6 +2,7 @@ name: Offline archive source checks
 on:
   push:
     branches: [main, 'feature/**']
+    tags: ['v*']
   pull_request:
 jobs:
   eml-source-and-public-fixtures:
@@ -50,3 +51,43 @@ jobs:
         run: node tests/browser-flow.cjs
       - name: Verify large archive return and bounded parallel loading
         run: node tests/large-archive-browser.cjs
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: v1.0.0')
+    needs: [eml-source-and-public-fixtures, browser-regressions]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm only fictional public archive data
+        run: node scripts/check-public.cjs
+      - name: Package portable app and fictional examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=v1.0.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then VERSION="$GITHUB_REF_NAME"; fi
+          mkdir -p dist
+          zip -q -r "dist/freedom-email-archiver-$VERSION.zip" index.html assets archived_emails README.md LICENSE SECURITY.md THIRD_PARTY_NOTICES.md docs
+          cd dist
+          sha256sum *.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freedom-email-archiver-zip
+          path: dist/
+          if-no-files-found: error
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Freedom Email Archiver $GITHUB_REF_NAME" --generate-notes
+          else
+            gh release create v1.0.0 dist/* --target "$GITHUB_SHA" --title "Freedom Email Archiver v1.0.0" --generate-notes
+          fi
