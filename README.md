@@ -12,7 +12,7 @@ A private, portable, searchable email archive that runs right in your browser.
 [![Offline](https://img.shields.io/badge/works-offline-6c2943)](#why-freedom-email-archiver)
 [![Tests](https://github.com/nibage/freedom_email_archiver/actions/workflows/archive-tests.yml/badge.svg)](https://github.com/nibage/freedom_email_archiver/actions/workflows/archive-tests.yml)
 
-[Download ZIP](https://github.com/nibage/freedom_email_archiver/archive/refs/heads/main.zip) · [Quick start](#quick-start) · [User guide](#user-guide) · [Technical details](docs/TECHNICAL.md)
+[Download ZIP](https://github.com/nibage/freedom_email_archiver/releases/download/v1.0.0/freedom-email-archiver-v1.0.0.zip) · [Latest release](https://github.com/nibage/freedom_email_archiver/releases/latest) · [Quick start](#quick-start) · [User guide](#user-guide) · [Technical details](docs/TECHNICAL.md)
 
 </div>
 
@@ -59,7 +59,7 @@ Import MBOX files, select an account, choose optional EML retention and track pr
 
 No installation or account is required.
 
-1. [Download the ZIP](https://github.com/nibage/freedom_email_archiver/archive/refs/heads/main.zip) and extract it to a folder such as `freedom_email_archiver/`.
+1. [Download the ZIP](https://github.com/nibage/freedom_email_archiver/releases/download/v1.0.0/freedom-email-archiver-v1.0.0.zip) and extract it to a folder such as `freedom_email_archiver/`.
 2. Open `index.html` in desktop Chrome or Edge.
 3. Explore the four fictional example messages under **Browse archive**.
 4. To add your own email, export an MBOX file using Google Takeout, Thunderbird or another MBOX-compatible tool.
